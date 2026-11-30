@@ -79,7 +79,8 @@
   // 文中のインラインコードは段落の一部として訳文に残したいので、ブロック表示のときだけ訳さない
   const CODE_TAGS = new Set(["CODE", "KBD", "SAMP", "VAR"]);
   const DEFAULT_SETTINGS = { pageMode: "bilingual" };
-  const PAGE_INFLIGHT = 4;
+  // 推論は 1 件ずつなので、多く送ってもスクロールで不要になった段落が順番待ちに残るだけになる
+  const PAGE_INFLIGHT = 2;
   const HEADING = /^H[1-6]$/;
   const JA_CHAR = /[぀-ヿ㐀-鿿ｦ-ﾟ]/g;
   const LATIN_CHAR = /[A-Za-z]/g;
@@ -412,31 +413,23 @@
       if (rect.width < 4 || rect.height < 4) continue;
       page.texts.set(block, text);
       page.observed++;
-      const queue = block.closest("article")
-        ? page.articleQueue
-        : block.closest("main, [role=main]")
-          ? page.mainQueue
-          : page.otherQueue;
-      queue.push(block);
       page.io.observe(block);
     }
     pumpPage();
   }
 
-  // 画面に見えている段落、記事（article）、本文（main）、その他の順に、最大 PAGE_INFLIGHT 件ずつ送る。
-  // GitHub のように main の中にファイル一覧などの UI と記事が並ぶページでも、記事を先に訳すため article を分けている
+  // 全段落を訳すと長いページで何分もかかるので、画面内とその少し先だけを、画面内・上から順に送る
   function nextBlock() {
+    let best = null;
+    let bestKey = Infinity;
     for (const block of page.visible) {
-      page.visible.delete(block);
-      if (!page.started.has(block)) return block;
+      const { top, bottom } = block.getBoundingClientRect();
+      const onScreen = bottom > 0 && top < innerHeight;
+      const key = onScreen ? top : innerHeight + Math.abs(top);
+      if (key < bestKey) [best, bestKey] = [block, key];
     }
-    for (const queue of [page.articleQueue, page.mainQueue, page.otherQueue]) {
-      while (queue.length) {
-        const block = queue.shift();
-        if (!page.started.has(block)) return block;
-      }
-    }
-    return null;
+    if (best) page.visible.delete(best);
+    return best;
   }
 
   function pumpPage() {
@@ -549,9 +542,6 @@
       texts: new WeakMap(),
       started: new WeakSet(),
       visible: new Set(),
-      articleQueue: [],
-      mainQueue: [],
-      otherQueue: [],
       observed: 0,
       inflight: 0,
       done: 0,
@@ -560,16 +550,15 @@
       failed: false,
       timer: null,
     };
-    // 画面に入った（入りそうな）段落を優先して訳すために見え方を追う。訳すのはページ全体
     page.io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (e.isIntersecting) page.visible.add(e.target);
+          if (e.isIntersecting && !page.started.has(e.target)) page.visible.add(e.target);
           else page.visible.delete(e.target);
         }
         pumpPage();
       },
-      { rootMargin: "200px 0px" }
+      { rootMargin: "0px 0px 100% 0px" }
     );
     page.mo = new MutationObserver((records) => {
       const external = records.some(
@@ -623,9 +612,9 @@
     if (page.failed) msg = page.error;
     else if (!page.observed) msg = "訳す段落が見つかりません";
     else if (engineProgress && !page.done) msg = engineProgress;
-    else if (page.inflight || page.done + page.skipped < page.observed) msg = `${lang}に翻訳中…（${page.done} / ${page.observed} 段落）`;
+    else if (page.inflight || page.visible.size) msg = `表示範囲を${lang}に翻訳中…（${page.done} 段落）`;
     else if (!page.done && page.error) msg = `翻訳できませんでした: ${page.error}`;
-    else msg = `${lang}に翻訳済み · ${page.done} 段落`;
+    else msg = `表示範囲を${lang}に翻訳済み（${page.done} 段落）`;
     status.querySelector(".msg").textContent = msg;
   }
 
