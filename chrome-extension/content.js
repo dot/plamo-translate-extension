@@ -82,6 +82,7 @@
   // 推論は 1 件ずつなので、多く送ってもスクロールで不要になった段落が順番待ちに残るだけになる
   const PAGE_INFLIGHT = 2;
   const HEADING = /^H[1-6]$/;
+  const LINK_MARK = /<\/?a\d+>/g;
   const JA_CHAR = /[぀-ヿ㐀-鿿ｦ-ﾟ]/g;
   const LATIN_CHAR = /[A-Za-z]/g;
   const WINDOW_HTML = `
@@ -402,20 +403,71 @@
       const block = blockOf(parent, blockCache);
       if (block === document.body || page.seen.has(block)) continue;
       if (!owned.has(block)) owned.set(block, []);
-      owned.get(block).push(node.data);
+      owned.get(block).push(node);
     }
-    for (const [block, parts] of owned) {
+    for (const [block, nodes] of owned) {
       page.seen.add(block);
-      const text = parts.join("").replace(/\s+/g, " ").trim();
+      const text = nodes.map((n) => n.data).join("").replace(/\s+/g, " ").trim();
       if (!block.checkVisibility() || !eligible(text, block)) continue;
       // 「Skip to content」のような読み上げ専用の要素は 1px 程度に縮めて隠してあるので訳さない
       const rect = block.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) continue;
-      page.texts.set(block, text);
+      page.texts.set(block, { text, ...markLinks(block, nodes, text) });
       page.observed++;
       page.io.observe(block);
     }
     pumpPage();
+  }
+
+  // 訳文のどこがリンクかを訳した後でも分かるよう、リンクの文字を <a1>…</a1> で囲んだ文を作る
+  function markLinks(block, nodes, text) {
+    const runs = [];
+    for (const node of nodes) {
+      const a = node.parentElement.closest("a[href]");
+      const link = a && a !== block && block.contains(a) ? a : null;
+      if (runs.at(-1)?.link === link) runs.at(-1).text += node.data;
+      else runs.push({ link, text: node.data });
+    }
+    const links = runs.filter((r) => r.link).map((r) => r.link);
+    // 全体が 1 つのリンクなら訳文全体をリンクにすればよく、目印は要らない
+    if (!links.length || runs.length === 1) return { source: text, links, whole: links.length === 1 };
+    // 原文に同じ表記があると目印と区別できない
+    if (text.search(LINK_MARK) >= 0) return { source: text, links: [], whole: false };
+    let id = 0;
+    const source = runs.map((r) => (r.link ? `<a${++id}>${r.text}</a${id}>` : r.text)).join("");
+    return { source: source.replace(/\s+/g, " ").trim(), links, whole: false };
+  }
+
+  // すべての目印が 1 回ずつ正しく対になっているときだけ、文字とリンクの並びを返す
+  function parseLinks(translated, { links, whole }) {
+    if (whole) return [{ link: links[0], text: translated }];
+    if (!links.length) return [{ link: null, text: translated }];
+    const parts = [];
+    const used = new Set();
+    let last = 0;
+    for (const m of translated.matchAll(/<a(\d+)>(.*?)<\/a\1>/gs)) {
+      const link = links[m[1] - 1];
+      if (!link || used.has(m[1]) || !m[2].trim()) return null;
+      used.add(m[1]);
+      parts.push({ link: null, text: translated.slice(last, m.index) }, { link, text: m[2] });
+      last = m.index + m[0].length;
+    }
+    parts.push({ link: null, text: translated.slice(last) });
+    return used.size === links.length && parts.every((p) => p.text.search(LINK_MARK) < 0) ? parts : null;
+  }
+
+  // 生成の途中では、末尾の目印が書きかけのこともある
+  const stripMarks = (text) => text.replace(LINK_MARK, "").replace(/<(\/?(a\d*)?)?$/, "");
+
+  // モデルの出力は文字としてだけ使い、リンク先などの属性は元の <a> から取る
+  function linkedNodes(parts, keepId) {
+    return parts.filter((p) => p.text).map(({ link, text }) => {
+      if (!link) return document.createTextNode(text);
+      const a = link.cloneNode(false);
+      if (!keepId) a.removeAttribute("id");
+      a.textContent = text;
+      return a;
+    });
   }
 
   // 全段落を訳すと長いページで何分もかかるので、画面内とその少し先だけを、画面内・上から順に送る
@@ -460,16 +512,23 @@
     });
   }
 
-  function replaceContent(block, translated, original) {
+  function replaceContent(block, parts, original) {
     const nodes = ownedChildren(block);
     if (!nodes.some((n) => /\S/.test(n.textContent))) return false;
+    // 画像だけのリンクなど、訳文に入らないリンクまで隠さない
+    const kept = new Set(parts.map((p) => p.link));
+    const hidden = nodes
+      .filter((n) => n.nodeType === Node.ELEMENT_NODE)
+      .flatMap((n) => [...(n.matches("a[href]") ? [n] : []), ...n.querySelectorAll("a[href]")]);
+    if (hidden.some((a) => !kept.has(a))) return false;
     const tr = document.createElement("plamo-tr");
     tr.setAttribute("translate", "no");
     tr.className = "notranslate";
     tr.lang = page.target;
     tr.title = original;
     tr.style.cssText = REPLACE_STYLE;
-    tr.textContent = translated;
+    // 元のリンクは隠れてページ内リンクの移動先にならないので、id は訳文のリンクに引き継ぐ
+    tr.append(...linkedNodes(parts, true));
     nodes[0].before(tr);
     for (const n of nodes) {
       const wrap = document.createElement("plamo-orig");
@@ -480,33 +539,43 @@
     return true;
   }
 
+  function appendTranslation(block, target) {
+    const tr = document.createElement("plamo-tr");
+    tr.setAttribute("translate", "no");
+    tr.className = "notranslate";
+    tr.lang = target;
+    tr.style.cssText = TR_STYLE;
+    block.appendChild(tr);
+    return tr;
+  }
+
   async function translateBlock(block) {
     const current = page;
-    const text = current?.texts.get(block);
-    if (!text || current.failed) return;
+    const item = current?.texts.get(block);
+    if (!item || current.failed) return;
     const replace = current.mode === "replace";
+    const marked = item.links.length > 0 && !item.whole;
     let tr = null;
     if (!replace) {
-      tr = document.createElement("plamo-tr");
-      tr.setAttribute("translate", "no");
-      tr.className = "notranslate";
-      tr.lang = current.target;
-      tr.style.cssText = `${TR_STYLE}opacity:.45;`;
+      tr = appendTranslation(block, current.target);
+      tr.style.opacity = ".45";
       tr.textContent = "…";
-      block.appendChild(tr);
     }
     // 対訳表示では生成途中の訳文も表示する。置き換え表示は原文を早く消さないよう、訳し終えてから差し替える
     const blockId = tr ? ++blockSeq : null;
-    if (tr) streamingBlocks.set(blockId, tr);
+    if (tr) streamingBlocks.set(blockId, { tr, marked });
     const res = await chrome.runtime
-      .sendMessage({ type: "plamo:translate-block", text, target: current.target, context: current.context, blockId })
+      .sendMessage({ type: "plamo:translate-block", text: item.source, target: current.target, context: current.context, blockId })
       .catch(() => ({ error: "拡張との通信に失敗しました" }));
     streamingBlocks.delete(blockId);
     if (page !== current) return;
-    if (res?.text && (replace ? replaceContent(block, res.text, text) : true)) {
-      if (tr) {
+    if (res?.text) {
+      const parts = parseLinks(res.text, item);
+      if (!replace || !parts || !replaceContent(block, parts, item.text)) {
+        // 置き換えるとリンクが消える段落は、原文を残して下に訳文を出す
+        tr ??= appendTranslation(block, current.target);
         tr.style.cssText = TR_STYLE;
-        tr.textContent = res.text;
+        tr.replaceChildren(...linkedNodes(parts ?? [{ link: null, text: stripMarks(res.text) }], false));
       }
       current.done++;
     } else {
@@ -622,10 +691,11 @@
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type !== "plamo:block-partial") return;
-    const tr = streamingBlocks.get(msg.blockId);
-    if (!tr || !msg.text.trim()) return;
-    tr.style.cssText = TR_STYLE;
-    tr.textContent = msg.text.trimStart();
+    const streaming = streamingBlocks.get(msg.blockId);
+    const text = streaming?.marked ? stripMarks(msg.text) : msg.text;
+    if (!streaming || !text.trim()) return;
+    streaming.tr.style.cssText = TR_STYLE;
+    streaming.tr.textContent = text.trimStart();
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
