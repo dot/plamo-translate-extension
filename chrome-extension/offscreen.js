@@ -1,8 +1,16 @@
+import { sha256Hex } from "./sha256.js";
 import { CacheManager, Wllama } from "./vendor/wllama/index.js";
 
+// main は後から差し替わるので、コミットと中身のハッシュを固定する
 const MODELS = {
-  "browser-0.8b": "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf",
-  "browser-2b": "https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf",
+  "browser-0.8b": {
+    url: "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/7de4409f84a9d70e3a5e87b81e84883d49f77b58/plamo-3-translate-0.8b-Q4_K_M.gguf",
+    sha256: "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6",
+  },
+  "browser-2b": {
+    url: "https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/resolve/caf0267797e8a4ae418e7d8c480746be2ea6040c/plamo-3-translate-2b-Q4_K_M.gguf",
+    sha256: "1ffd9073afcc70e35ccc942428aa2b73d7aa2b9ea779bf504b775369e0276c13",
+  },
 };
 const STOP = ["<|plamo:tag|>", "<|plamo:bos|>"];
 const quietLogger = { debug() {}, log() {}, warn() {}, error: (...a) => console.error(...a) };
@@ -19,6 +27,18 @@ function report(model, loaded, total) {
   chrome.runtime.sendMessage({ type: "engine:progress", model, loaded, total }).catch(() => {});
 }
 
+// wllama は取得したファイルの中身を照合しない。毎回計算すると起動が遅くなるので、同じファイルなら照合済みとみなす
+async function verify(model, cached, blobs) {
+  const { url, sha256 } = MODELS[model];
+  const mark = JSON.stringify([sha256, ...blobs.map((b) => [b.size, b.lastModified])]);
+  if (localStorage.getItem(url) === mark) return;
+  if (blobs.length !== 1 || (await sha256Hex(blobs[0])) !== sha256) {
+    await cached.remove();
+    throw new Error("翻訳モデルのハッシュが一致しないため、使わずに削除しました");
+  }
+  localStorage.setItem(url, mark);
+}
+
 async function ensureModel(model) {
   if (!MODELS[model]) throw new Error(`不明なモデルです: ${model}`);
   if (loadedModel === model) return;
@@ -29,10 +49,13 @@ async function ensureModel(model) {
     loadedModel = null;
     const w = newWllama();
     // 2 回目以降はブラウザ内（OPFS）に保存したモデルを読むので、ダウンロードは初回だけになる
-    await w.loadModelFromUrl(MODELS[model], {
-      n_ctx: 4096,
-      progressCallback: ({ loaded, total }) => report(model, loaded, total),
-    });
+    const cached = await w.modelManager.getModelOrDownload(
+      { url: MODELS[model].url },
+      { progressCallback: ({ loaded, total }) => report(model, loaded, total) }
+    );
+    const blobs = await cached.open();
+    await verify(model, cached, blobs);
+    await w.loadModel(blobs, { n_ctx: 4096 });
     wllama = w;
     loadedModel = model;
   })();
@@ -105,7 +128,7 @@ async function status() {
     loadedModel,
     webgpu: !!adapter,
     cached: Object.fromEntries(
-      Object.entries(MODELS).map(([key, url]) => [key, entries.some((e) => e.metadata?.originalURL === url)])
+      Object.entries(MODELS).map(([key, { url }]) => [key, entries.some((e) => e.metadata?.originalURL === url)])
     ),
     cacheBytes: entries.reduce((sum, e) => sum + (e.size || 0), 0),
   };
