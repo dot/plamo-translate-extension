@@ -1,7 +1,7 @@
 const MAX_CHARS = 8000;
 const HISTORY_PAIRS = 3;
 const HISTORY_MAX = 50;
-const DEFAULT_SETTINGS = { engine: "browser-2b", form: "polite" };
+const DEFAULT_SETTINGS = { engine: "browser-2b", form: "polite", saveHistory: false };
 const JA_CHAR = /[぀-ヿ㐀-鿿ｦ-ﾟ]/g;
 const LATIN_CHAR = /[A-Za-z]/g;
 
@@ -10,7 +10,9 @@ const settingsLoaded = chrome.storage.local
   .get("settings")
   .then(({ settings: s }) => (settings = { ...DEFAULT_SETTINGS, ...s }));
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.settings) settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+  if (area !== "local" || !changes.settings) return;
+  settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
+  if (!settings.saveHistory) chrome.storage.local.remove("history");
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -270,6 +272,7 @@ async function loadHistory() {
 }
 
 async function saveHistory(entry) {
+  if (!settings.saveHistory) return;
   const history = await loadHistory();
   const rest = history.filter((h) => !(h.source === entry.source && h.target === entry.target));
   await chrome.storage.local.set({ history: [{ ...entry, time: Date.now() }, ...rest].slice(0, HISTORY_MAX) });
