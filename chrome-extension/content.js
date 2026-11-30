@@ -381,15 +381,30 @@
     return block;
   }
 
-  function eligible(text, block) {
+  function isTargetText(text) {
     const ja = count(text, JA_CHAR);
     const latin = count(text, LATIN_CHAR);
-    // ナビゲーションやボタンの短い語にまで訳を付けると画面が崩れるので、見出し以外の短い文は訳さない
-    if (page.target === "ja") {
-      return latin >= 2 && ja / (ja + latin) < 0.3 && (HEADING.test(block.tagName) || text.split(/\s+/).length >= 3);
-    }
-    return ja >= 2 && ja / (ja + latin) >= 0.3 && (HEADING.test(block.tagName) || ja >= 6);
+    if (page.target === "ja") return latin >= 2 && ja / (ja + latin) < 0.3;
+    return ja >= 2 && ja / (ja + latin) >= 0.3;
   }
+
+  // ナビゲーションやボタンの短い語にまで訳を付けると画面が崩れるので、見出し以外の短い文は単独では訳さない
+  function isLongEnough(text, block) {
+    if (HEADING.test(block.tagName)) return true;
+    return page.target === "ja" ? text.split(/\s+/).length >= 3 : count(text, JA_CHAR) >= 6;
+  }
+
+  // 投稿一覧などの li にはユーザー名や日時も入るので、li の文字とその直下の p だけをリストの項目とみなす
+  function outermostList(block) {
+    const item = block.tagName === "P" ? block.parentElement : block;
+    if (item.tagName !== "LI") return null;
+    let list = item.parentElement;
+    while (list?.parentElement?.tagName === "LI") list = list.parentElement.parentElement;
+    return list;
+  }
+
+  // 記事の本文では「See also:」のような短い段落や、短い項目だけのリストも文章の一部になる
+  const inArticle = (block) => (block.tagName === "P" || block.tagName === "LI") && !!block.closest("article");
 
   function collectBlocks() {
     if (!page) return;
@@ -405,13 +420,23 @@
       if (!owned.has(block)) owned.set(block, []);
       owned.get(block).push(node);
     }
+    const candidates = [];
     for (const [block, nodes] of owned) {
       page.seen.add(block);
       const text = nodes.map((n) => n.data).join("").replace(/\s+/g, " ").trim();
-      if (!block.checkVisibility() || !eligible(text, block)) continue;
+      if (!block.checkVisibility() || !isTargetText(text)) continue;
       // 「Skip to content」のような読み上げ専用の要素は 1px 程度に縮めて隠してあるので訳さない
       const rect = block.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) continue;
+      const list = outermostList(block);
+      const long = isLongEnough(text, block);
+      if (long && list) page.lists.add(list);
+      candidates.push({ block, nodes, text, list, long });
+    }
+    for (const { block, nodes, text, list, long } of candidates) {
+      // 語数だけで決めると同じリストの中で訳す項目と訳さない項目が混ざるので、短い項目はリストに合わせる
+      const codeOnly = nodes.every((n) => n.parentElement.closest("code, kbd, samp, var"));
+      if (!long && (codeOnly || !(page.lists.has(list) || inArticle(block)))) continue;
       page.texts.set(block, { text, ...markLinks(block, nodes, text) });
       page.observed++;
       page.io.observe(block);
@@ -545,7 +570,8 @@
     tr.className = "notranslate";
     tr.lang = target;
     tr.style.cssText = TR_STYLE;
-    block.appendChild(tr);
+    // 末尾に足すと、入れ子のリストを持つ項目では訳文が子リストの後ろに離れてしまう
+    block.insertBefore(tr, block.tagName === "LI" ? block.querySelector(":scope > ul, :scope > ol") : null);
     return tr;
   }
 
@@ -608,6 +634,7 @@
       target: ja + latin > 0 && ja / (ja + latin) >= 0.3 ? "en" : "ja",
       context: describePage(),
       seen: new WeakSet(),
+      lists: new WeakSet(),
       texts: new WeakMap(),
       started: new WeakSet(),
       visible: new Set(),

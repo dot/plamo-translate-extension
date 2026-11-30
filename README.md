@@ -72,6 +72,7 @@ npx playwright install chromium
 npm run test:e2e        # ブラウザ内 0.8B で選択範囲とページを翻訳する（初回はモデルを取得）
 npm run test:stream     # 最初の文字が出るまでと訳し終えるまでの時間
 npm run test:links      # 訳文にリンクが残るか（モデルの出力は固定）
+npm run test:lists      # リストや記事の短い文を訳すか（モデルの出力は固定）
 npm run test:sha256     # モデルの照合に使う SHA-256 の単体テスト
 ```
 
