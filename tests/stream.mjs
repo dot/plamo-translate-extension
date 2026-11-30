@@ -10,7 +10,7 @@ const srv = createServer((req, res) => {
   let body; try { body = readFileSync(new URL("." + req.url, site)); } catch { res.writeHead(404).end(); return; }
   res.writeHead(200, { "Content-Type": "text/html" }).end(body);
 }).listen(8899, "127.0.0.1");
-const ctx = await chromium.launchPersistentContext(process.env.PROFILE || "", { executablePath: process.env.CHROME_BIN || undefined, headless: true,
+const ctx = await chromium.launchPersistentContext(process.env.PROFILE || "", { channel: "chromium", executablePath: process.env.CHROME_BIN || undefined, headless: true,
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--enable-unsafe-webgpu"] });
 let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent("serviceworker");
 await sw.evaluate((e) => chrome.storage.local.set({ settings: { engine: e, form: "polite", pageMode: "bilingual" } }), engine);
