@@ -10,11 +10,9 @@
     "scripting",
     "storage",
     "offscreen",
-    "unlimitedStorage",
-    "nativeMessaging"
+    "unlimitedStorage"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*",
     "https://huggingface.co/*",
     "https://*.hf.co/*"
   ],

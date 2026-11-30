@@ -5,13 +5,13 @@
   const STYLE = `
     :host { all: initial; }
     [hidden] { display: none !important; }
-    .trigger, .window, .status, .toast {
+    .trigger, .window, .status {
       --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --accent: #0969da;
       --on-accent: #ffffff; --pending: #eaeef2; --error: #cf222e; --hover: #f3f4f6;
       font: 14px/1.7 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
     }
     @media (prefers-color-scheme: dark) {
-      .trigger, .window, .status, .toast {
+      .trigger, .window, .status {
         --bg: #1f2328; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --accent: #4493f8;
         --on-accent: #0d1117; --pending: #2d333b; --error: #ff7b72; --hover: #2d333b;
       }
@@ -74,11 +74,6 @@
       border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
     }
     .status .msg { margin-right: 4px; white-space: nowrap; }
-    .toast {
-      position: fixed; left: 16px; bottom: 16px; max-width: min(420px, calc(100vw - 32px));
-      padding: 8px 14px; font-size: 12px; line-height: 1.6; color: var(--fg); background: var(--bg);
-      border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-    }
   `;
   const TR_STYLE =
     "display:block;margin:.35em 0 0;padding:0 0 0 .6em;border-left:2px solid rgba(9,105,218,.55);" +
@@ -91,7 +86,6 @@
   // 文中のインラインコードは段落の一部として訳文に残したいので、ブロック表示のときだけ訳さない
   const CODE_TAGS = new Set(["CODE", "KBD", "SAMP", "VAR"]);
   const DEFAULT_SETTINGS = { pageMode: "bilingual", selectionButton: true };
-  // 拡張が使う llama-server のスロット数（background.js の EXT_SLOTS）と同じにする
   const PAGE_INFLIGHT = 4;
   const HEADING = /^H[1-6]$/;
   const JA_CHAR = /[぀-ヿ㐀-鿿ｦ-ﾟ]/g;
@@ -564,7 +558,7 @@
       current.skipped++;
       if (res?.error) {
         current.error = res.error;
-        // モデルを用意できない・サーバーに繋がらないまま全段落を送り続けないよう、以降の翻訳を止める
+        // モデルを用意できないまま全段落を送り続けないよう、以降の翻訳を止める
         if (res.fatal) {
           current.failed = true;
           current.io.disconnect();
@@ -670,32 +664,6 @@
     status.querySelector(".msg").textContent = msg;
   }
 
-  let toast = null;
-  let toastTimer = null;
-
-  // 翻訳サーバーの起動・停止の進み具合を、操作したタブの左下に出す
-  function showToast(text, sticky) {
-    ensureHost();
-    if (!toast || !toast.isConnected) {
-      toast = document.createElement("div");
-      toast.className = "toast";
-      toast.setAttribute("role", "status");
-      root.appendChild(toast);
-    }
-    toast.textContent = text;
-    clearTimeout(toastTimer);
-    if (!sticky) {
-      toastTimer = setTimeout(() => {
-        toast?.remove();
-        toast = null;
-      }, 5000);
-    }
-  }
-
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === "plamo:toast") showToast(msg.text, msg.sticky);
-  });
-
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type !== "plamo:block-partial") return;
     const tr = streamingBlocks.get(msg.blockId);
@@ -780,7 +748,6 @@
         : null,
       trigger: !!trigger,
       status: status && !status.hidden ? status.querySelector(".msg").textContent : null,
-      toast: toast?.isConnected ? toast.textContent : null,
       timings: t && { firstMs: t.first && Math.round(t.first - t.start), doneMs: t.done && Math.round(t.done - t.start), updates: t.updates },
     };
   }
