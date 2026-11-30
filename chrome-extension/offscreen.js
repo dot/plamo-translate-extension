@@ -13,12 +13,18 @@ const MODELS = {
   },
 };
 const STOP = ["<|plamo:tag|>", "<|plamo:bos|>"];
+const INFERENCE_TIMEOUT_MS = 60 * 1000;
+const MAX_CONSECUTIVE_TIMEOUTS = 3;
+const HEARTBEAT_MS = 10 * 1000;
 const quietLogger = { debug() {}, log() {}, warn() {}, error: (...a) => console.error(...a) };
 
 let wllama = null;
 let loadedModel = null;
 let loading = null;
 let chain = Promise.resolve();
+let timeouts = 0;
+let active = 0;
+let heartbeat = null;
 
 const newWllama = () =>
   new Wllama({ default: chrome.runtime.getURL("vendor/wllama/wasm/wllama.wasm") }, { logger: quietLogger });
@@ -75,6 +81,19 @@ function serialize(task) {
 }
 
 class FatalError extends Error {}
+class InferenceTimeout extends Error {}
+
+async function withTimeout(promise) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new InferenceTimeout("翻訳が60秒以内に終わらなかったため中断しました")), INFERENCE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const PARTIAL_INTERVAL_MS = 50;
 const stripStop = (text) => text.replace(/<\|plamo:(tag|bos)\|>[\s\S]*$/, "");
@@ -96,7 +115,7 @@ async function complete({ model, prompt, maxTokens, streamId }) {
     chrome.runtime.sendMessage({ type: "engine:partial", streamId, text: stripStop(text) }).catch(() => {});
   };
   try {
-    await wllama.createCompletion({
+    await withTimeout(wllama.createCompletion({
       prompt,
       max_tokens: maxTokens,
       temperature: 0,
@@ -108,15 +127,20 @@ async function complete({ model, prompt, maxTokens, streamId }) {
           timer = setTimeout(flush, Math.max(0, PARTIAL_INTERVAL_MS - (performance.now() - lastSent)));
         }
       },
-    });
+    }));
+    timeouts = 0;
     clearTimeout(timer);
     return stripStop(text).trim();
   } catch (e) {
     clearTimeout(timer);
-    // WebAssembly 側が異常終了すると以降の呼び出しもすべて失敗するので、次の要求でモデルを読み込み直す
+    // WebAssembly 側が異常終了するか応答しなくなると以降の呼び出しもすべて失敗するので、次の要求でモデルを読み込み直す
     await wllama?.exit().catch(() => {});
     wllama = null;
     loadedModel = null;
+    if (e instanceof InferenceTimeout && ++timeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
+      timeouts = 0;
+      throw new FatalError(`${e.message}（${MAX_CONSECUTIVE_TIMEOUTS}回続いたため翻訳を止めました）`);
+    }
     throw e;
   }
 }
@@ -149,6 +173,17 @@ const errorText = (e) => {
   return m;
 };
 
+// service worker は 30 秒イベントがないと止められることがある。止まると処理中の翻訳の返事が失われるので、終わるまで信号を送る
+function begin() {
+  if (active++ === 0) {
+    heartbeat = setInterval(() => chrome.runtime.sendMessage({ type: "engine:heartbeat" }).catch(() => {}), HEARTBEAT_MS);
+  }
+}
+
+function end() {
+  if (--active === 0) clearInterval(heartbeat);
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.target !== "offscreen") return false;
   const handlers = {
@@ -158,9 +193,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   };
   const handler = handlers[msg.type];
   if (!handler) return false;
-  handler().then(reply, (e) =>
-    reply(e instanceof FatalError ? { error: e.message, fatal: true } : { error: errorText(e), fatal: false })
-  );
+  begin();
+  handler()
+    .then(reply, (e) =>
+      reply(e instanceof FatalError ? { error: e.message, fatal: true } : { error: errorText(e), fatal: false })
+    )
+    .finally(end);
   return true;
 });
 
