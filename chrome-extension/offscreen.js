@@ -15,6 +15,7 @@ const MODELS = {
 const STOP = ["<|plamo:tag|>", "<|plamo:bos|>"];
 const INFERENCE_TIMEOUT_MS = 60 * 1000;
 const MAX_CONSECUTIVE_TIMEOUTS = 3;
+const IDLE_UNLOAD_MS = 10 * 60 * 1000;
 const HEARTBEAT_MS = 10 * 1000;
 const quietLogger = { debug() {}, log() {}, warn() {}, error: (...a) => console.error(...a) };
 
@@ -25,6 +26,7 @@ let chain = Promise.resolve();
 let timeouts = 0;
 let active = 0;
 let heartbeat = null;
+let idleTimer = null;
 
 const newWllama = () =>
   new Wllama({ default: chrome.runtime.getURL("vendor/wllama/wasm/wllama.wasm") }, { logger: quietLogger });
@@ -158,11 +160,15 @@ async function status() {
   };
 }
 
+async function unload() {
+  if (wllama) await wllama.exit().catch(() => {});
+  wllama = null;
+  loadedModel = null;
+}
+
 async function deleteModels() {
   await serialize(async () => {
-    if (wllama) await wllama.exit().catch(() => {});
-    wllama = null;
-    loadedModel = null;
+    await unload();
     await new CacheManager().clear();
   });
 }
@@ -175,13 +181,17 @@ const errorText = (e) => {
 
 // service worker は 30 秒イベントがないと止められることがある。止まると処理中の翻訳の返事が失われるので、終わるまで信号を送る
 function begin() {
+  clearTimeout(idleTimer);
   if (active++ === 0) {
     heartbeat = setInterval(() => chrome.runtime.sendMessage({ type: "engine:heartbeat" }).catch(() => {}), HEARTBEAT_MS);
   }
 }
 
 function end() {
-  if (--active === 0) clearInterval(heartbeat);
+  if (--active > 0) return;
+  clearInterval(heartbeat);
+  // 載せたままだと 2B で約 5GB を使い続ける
+  idleTimer = setTimeout(() => serialize(unload), IDLE_UNLOAD_MS);
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
