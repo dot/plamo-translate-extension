@@ -197,15 +197,28 @@ function enqueue(tabId, request, urgent = false) {
       else waitingTabs.delete(tabId);
       resolve(result);
     };
-    queue[urgent ? "unshift" : "push"]({ tabId, request, resolve: done });
+    queue[urgent ? "unshift" : "push"]({ tabId, request, urgent, resolve: done });
     settingsLoaded.then(pump);
   });
 }
 
-function pump() {
+// 選択範囲の翻訳、表示中のタブ、その他のタブの順に取り出す
+function takeNext(activeTabId) {
+  let index = queue.findIndex((item) => item.urgent);
+  if (index < 0) index = queue.findIndex((item) => item.tabId === activeTabId);
+  return queue.splice(Math.max(index, 0), 1)[0];
+}
+
+async function pump() {
   if (browserBusy || !queue.length) return;
   browserBusy = true;
-  const item = queue.shift();
+  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  const item = takeNext(active?.id);
+  if (!item) {
+    // タブを調べている間に、順番待ちがすべて取り消された
+    browserBusy = false;
+    return;
+  }
   completeInBrowser(item.request, settings.engine)
     .then(
       (text) => item.resolve({ text }),
