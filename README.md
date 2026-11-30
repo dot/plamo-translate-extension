@@ -1,4 +1,4 @@
-# PLaMo 翻訳（ローカル）
+# PLaMo 翻訳（ブラウザ内・非公式 fork）
 
 選択したテキストやページ全体を、翻訳モデル [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF)（Preferred Networks）で翻訳する Chrome 拡張です。翻訳は自分の PC の中で行い、文章を外部に送りません。Built with PLaMo。
 
