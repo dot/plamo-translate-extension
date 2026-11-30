@@ -47,6 +47,8 @@ function compress(h, w, view, offset) {
   h[7] += k;
 }
 
+const YIELD_INTERVAL_MS = 5000;
+
 export async function sha256Hex(blob) {
   const h = INIT.slice();
   const w = new Int32Array(64);
@@ -55,7 +57,14 @@ export async function sha256Hex(blob) {
   let restLength = 0;
   let total = 0;
   const reader = blob.stream().getReader();
+  let yieldedAt = performance.now();
   for (;;) {
+    // read() を待つだけではタイマーが動けず、service worker を生かす信号も止まる。
+    // 背景ではタイマーが 1 秒単位に遅れることがあるので、データ量でなく時間で区切って譲る回数を抑える
+    if (performance.now() - yieldedAt > YIELD_INTERVAL_MS) {
+      await new Promise((resolve) => setTimeout(resolve));
+      yieldedAt = performance.now();
+    }
     const { value, done } = await reader.read();
     if (done) break;
     total += value.length;
