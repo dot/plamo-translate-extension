@@ -94,7 +94,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function run(tabId, frameId, func) {
   const target = frameId == null ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
   try {
-    // 拡張を入れる前から開いていたタブには content script が入っていないので、ここで入れる
+    // 全サイトに常駐させず、操作されたタブにだけ activeTab の権限で入れる（2 回目以降は content.js 側で何もしない）
     await chrome.scripting.executeScript({ target, files: ["content.js"] });
     await chrome.scripting.executeScript({ target, func });
   } catch (e) {

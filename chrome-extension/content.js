@@ -5,13 +5,13 @@
   const STYLE = `
     :host { all: initial; }
     [hidden] { display: none !important; }
-    .trigger, .window, .status {
+    .window, .status {
       --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --accent: #0969da;
       --on-accent: #ffffff; --pending: #eaeef2; --error: #cf222e; --hover: #f3f4f6;
       font: 14px/1.7 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
     }
     @media (prefers-color-scheme: dark) {
-      .trigger, .window, .status {
+      .window, .status {
         --bg: #1f2328; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --accent: #4493f8;
         --on-accent: #0d1117; --pending: #2d333b; --error: #ff7b72; --hover: #2d333b;
       }
@@ -22,13 +22,6 @@
     }
     button:hover { background: var(--hover); color: var(--fg); }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .trigger {
-      position: fixed; width: 28px; height: 28px; padding: 0;
-      font-size: 13px; font-weight: 700; line-height: 28px; text-align: center;
-      color: var(--on-accent); background: var(--accent); border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-    }
-    .trigger:hover { color: var(--on-accent); background: var(--accent); filter: brightness(1.1); }
     .window {
       position: fixed; box-sizing: border-box; width: 400px; max-width: calc(100vw - 16px); max-height: 60vh;
       display: flex; flex-direction: column;
@@ -85,7 +78,7 @@
   ]);
   // 文中のインラインコードは段落の一部として訳文に残したいので、ブロック表示のときだけ訳さない
   const CODE_TAGS = new Set(["CODE", "KBD", "SAMP", "VAR"]);
-  const DEFAULT_SETTINGS = { pageMode: "bilingual", selectionButton: true };
+  const DEFAULT_SETTINGS = { pageMode: "bilingual" };
   const PAGE_INFLIGHT = 4;
   const HEADING = /^H[1-6]$/;
   const JA_CHAR = /[぀-ヿ㐀-鿿ｦ-ﾟ]/g;
@@ -108,12 +101,10 @@
   let host = null;
   let root = null;
   let win = null;
-  let trigger = null;
   let state = null;
   let view = "result";
   let historyList = [];
   let pointer = null;
-  let pendingSelection = { text: "", context: "" };
   let status = null;
   let page = null;
   let engineProgress = null;
@@ -121,11 +112,12 @@
   const streamingBlocks = new Map();
   let settings = { ...DEFAULT_SETTINGS };
 
-  chrome.storage.local.get("settings").then(({ settings: s }) => (settings = { ...DEFAULT_SETTINGS, ...s }));
+  const settingsLoaded = chrome.storage.local
+    .get("settings")
+    .then(({ settings: s }) => (settings = { ...DEFAULT_SETTINGS, ...s }));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.settings) return;
     settings = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
-    if (!settings.selectionButton) hideTrigger();
   });
 
   const trusted = (handler) => (e) => {
@@ -143,19 +135,18 @@
     root = host.attachShadow({ mode: "closed" });
     root.innerHTML = `<style>${STYLE}</style>`;
     document.documentElement.appendChild(host);
-    win = trigger = status = null;
+    win = status = null;
   }
 
-  function selectionInfo(withContext = true) {
+  function selectionInfo() {
     const el = document.activeElement;
     // テキスト欄の中の選択は getSelection() に現れないため、欄の値から切り出す
     if (el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|url)$/.test(el.type)))) {
       const text = el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0).trim();
-      return { text, rect: el.getBoundingClientRect(), context: withContext ? contextFor(text, el.value) : "" };
+      return { text, rect: el.getBoundingClientRect(), context: contextFor(text, el.value) };
     }
     const sel = getSelection();
     const text = sel ? sel.toString().trim() : "";
-    if (!withContext) return { text };
     const rect = sel && sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
     const anchor = sel?.anchorNode;
     const anchorEl = anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
@@ -186,33 +177,6 @@
       context += ` Surrounding text: ${surrounding.slice(0, 600)}`;
     }
     return context.trim();
-  }
-
-  function showTrigger(x, y) {
-    ensureHost();
-    if (!trigger) {
-      trigger = document.createElement("button");
-      trigger.className = "trigger";
-      trigger.type = "button";
-      trigger.textContent = "訳";
-      trigger.title = "PLaMo で翻訳";
-      trigger.setAttribute("aria-label", "PLaMo で翻訳");
-      // ボタンを押した瞬間にページの選択が解除されないようにする
-      trigger.addEventListener("mousedown", (e) => e.preventDefault());
-      trigger.addEventListener("click", trusted((e) => {
-        const { text, context } = pendingSelection;
-        hideTrigger();
-        translate(text, e.clientX, e.clientY, undefined, context);
-      }));
-      root.appendChild(trigger);
-    }
-    trigger.style.left = `${clamp(x + 6, 4, innerWidth - 32)}px`;
-    trigger.style.top = `${clamp(y + 10, 4, innerHeight - 32)}px`;
-  }
-
-  function hideTrigger() {
-    trigger?.remove();
-    trigger = null;
   }
 
   function ensureWindow(x, y) {
@@ -357,7 +321,6 @@
     const { text, rect, context } = selectionInfo();
     if (!text) return false;
     const at = pointer ?? (rect ? { x: rect.left, y: rect.bottom } : { x: 40, y: 40 });
-    hideTrigger();
     translate(text, at.x, at.y, undefined, context);
     return true;
   }
@@ -571,7 +534,9 @@
     ["PLAMO-TR", "PLAMO-ORIG", "PLAMO-TRANSLATE"].includes(node.nodeName) ||
     !!node.parentElement?.closest("plamo-tr, plamo-orig");
 
-  function translatePage() {
+  async function translatePage() {
+    // 読み込まれた直後に呼ばれるので、設定を待たないと表示方法が標準のままになる
+    await settingsLoaded;
     if (page) return;
     const sample = document.body.innerText.slice(0, 3000);
     const ja = count(sample, JA_CHAR);
@@ -704,34 +669,16 @@
     if (view === "result") render();
   });
 
-  document.addEventListener(
-    "mouseup",
-    (e) => {
-      if (e.button !== 0) return;
-      pointer = { x: e.clientX, y: e.clientY };
-      if (!settings.selectionButton || (host && e.composedPath().includes(host))) return;
-      // mouseup の時点ではダブルクリックなどの選択がまだ確定していないことがあるため、次のタスクで読む
-      setTimeout(() => {
-        pendingSelection = selectionInfo();
-        if (pendingSelection.text) showTrigger(e.clientX, e.clientY);
-        else hideTrigger();
-      }, 0);
-    },
-    true
-  );
+  document.addEventListener("mouseup", (e) => e.button === 0 && (pointer = { x: e.clientX, y: e.clientY }), true);
   document.addEventListener("contextmenu", (e) => (pointer = { x: e.clientX, y: e.clientY }), true);
-  document.addEventListener("mousedown", (e) => trigger && !e.composedPath().includes(trigger) && hideTrigger(), true);
-  document.addEventListener("selectionchange", () => trigger && !selectionInfo(false).text && hideTrigger());
   document.addEventListener(
     "keydown",
     (e) => {
       if (e.key !== "Escape") return;
-      hideTrigger();
       closeWindow();
     },
     true
   );
-  addEventListener("scroll", hideTrigger, { passive: true, capture: true });
   addEventListener("resize", keepInView);
 
   // content script の分離された環境にだけ置くので、ページのスクリプトからは呼べない（テストは chrome.scripting で呼ぶ）
@@ -746,7 +693,6 @@
             entries: win.querySelectorAll(".entry").length,
           }
         : null,
-      trigger: !!trigger,
       status: status && !status.hidden ? status.querySelector(".msg").textContent : null,
       timings: t && { firstMs: t.first && Math.round(t.first - t.start), doneMs: t.done && Math.round(t.done - t.start), updates: t.updates },
     };

@@ -1,4 +1,4 @@
-const DEFAULTS = { engine: "browser-2b", form: "polite", pageMode: "bilingual", selectionButton: true, saveHistory: false };
+const DEFAULTS = { engine: "browser-2b", form: "polite", pageMode: "bilingual", saveHistory: false };
 const MODEL_LABEL = { "browser-0.8b": "0.8B", "browser-2b": "2B" };
 const $ = (s) => document.querySelector(s);
 
@@ -8,7 +8,6 @@ async function load() {
   $(`input[name="engine"][value="${s.engine}"]`).checked = true;
   $(`input[name="form"][value="${s.form}"]`).checked = true;
   $(`input[name="pageMode"][value="${s.pageMode}"]`).checked = true;
-  $('input[name="selectionButton"]').checked = s.selectionButton;
   $('input[name="saveHistory"]').checked = s.saveHistory;
 }
 
@@ -17,7 +16,6 @@ async function save() {
     engine: $('input[name="engine"]:checked').value,
     form: $('input[name="form"]:checked').value,
     pageMode: $('input[name="pageMode"]:checked').value,
-    selectionButton: $('input[name="selectionButton"]').checked,
     saveHistory: $('input[name="saveHistory"]').checked,
   };
   await chrome.storage.local.set({ settings });
