@@ -543,6 +543,7 @@
       started: new WeakSet(),
       visible: new Set(),
       observed: 0,
+      checked: false,
       inflight: 0,
       done: 0,
       skipped: 0,
@@ -552,6 +553,7 @@
     };
     page.io = new IntersectionObserver(
       (entries) => {
+        page.checked = true;
         for (const e of entries) {
           if (e.isIntersecting && !page.started.has(e.target)) page.visible.add(e.target);
           else page.visible.delete(e.target);
@@ -612,7 +614,7 @@
     if (page.failed) msg = page.error;
     else if (!page.observed) msg = "訳す段落が見つかりません";
     else if (engineProgress && !page.done) msg = engineProgress;
-    else if (page.inflight || page.visible.size) msg = `表示範囲を${lang}に翻訳中…（${page.done} 段落）`;
+    else if (!page.checked || page.inflight || page.visible.size) msg = `表示範囲を${lang}に翻訳中…（${page.done} 段落）`;
     else if (!page.done && page.error) msg = `翻訳できませんでした: ${page.error}`;
     else msg = `表示範囲を${lang}に翻訳済み（${page.done} 段落）`;
     status.querySelector(".msg").textContent = msg;
