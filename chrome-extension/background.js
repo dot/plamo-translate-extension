@@ -246,8 +246,9 @@ let creatingOffscreen = null;
 let offscreenReadyResolve = null;
 
 async function ensureOffscreen() {
-  if (await chrome.offscreen.hasDocument()) return;
-  if (!creatingOffscreen) {
+  // hasDocument() は読み込みの途中でも true になるので、作成中なら準備が終わるまで待つ
+  const exists = await chrome.offscreen.hasDocument();
+  if (!exists && !creatingOffscreen) {
     creatingOffscreen = (async () => {
       const ready = new Promise((resolve) => {
         offscreenReadyResolve = resolve;
