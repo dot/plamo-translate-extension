@@ -1,2 +1,5 @@
-llama.cpp: 5aeac37 2026-10-18
+llama.cpp: 5aeac37a3 2026-10-18
 wllama: d275dac 2026-11-05
+emsdk: 4.0.20 (arm64)
+a20d54be1d2fb52b8d0d4d0ba1e1caba43fc1cbd43a292cb3edae4fca662ba99  index.js
+11b7951f28d0834c425830309f902892af247b308ebf34091670e9a47d86587d  wasm/wllama.wasm
