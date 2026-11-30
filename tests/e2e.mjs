@@ -1,8 +1,10 @@
-// 使い方: node tests/e2e.mjs <拡張のディレクトリ> <engine: browser-0.8b|browser-2b|server>
+// 使い方: node tests/e2e.mjs <拡張のディレクトリ> <engine: browser-0.8b|browser-2b>
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
-const [ext, engine = "browser-0.8b"] = process.argv.slice(2);
+import { prepareExtension } from "./test-extension.mjs";
+const [src, engine = "browser-0.8b"] = process.argv.slice(2);
+const ext = prepareExtension(src);
 const site = new URL("./site/", import.meta.url);
 const srv = createServer((req, res) => {
   let body;
@@ -12,7 +14,7 @@ const srv = createServer((req, res) => {
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || "", { executablePath: process.env.CHROME_BIN || undefined, headless: true,
   viewport: { width: 1100, height: 760 }, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--enable-unsafe-webgpu"] });
 let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent("serviceworker");
-await sw.evaluate((e) => chrome.storage.local.set({ settings: { engine: e, pageMode: "bilingual", selectionButton: true } }), engine);
+await sw.evaluate((e) => chrome.storage.local.set({ settings: { engine: e, pageMode: "bilingual" } }), engine);
 const page = await ctx.newPage();
 await page.goto("http://127.0.0.1:8899/");
 await page.waitForTimeout(300);

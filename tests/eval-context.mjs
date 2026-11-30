@@ -2,7 +2,8 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
-const [ext] = process.argv.slice(2);
+import { prepareExtension } from "./test-extension.mjs";
+const ext = prepareExtension(process.argv[2]);
 const site = new URL("./site/", import.meta.url);
 const srv = createServer((req, res) => {
   let body; try { body = readFileSync(new URL("." + req.url, site)); } catch { res.writeHead(404).end(); return; }
@@ -11,7 +12,7 @@ const srv = createServer((req, res) => {
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE || "", { executablePath: process.env.CHROME_BIN || undefined, headless: true,
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, "--enable-unsafe-webgpu"] });
 let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent("serviceworker");
-await sw.evaluate(() => chrome.storage.local.set({ settings: { engine: "browser-0.8b", form: "polite", pageMode: "bilingual", selectionButton: true } }));
+await sw.evaluate(() => chrome.storage.local.set({ settings: { engine: "browser-0.8b", form: "polite", pageMode: "bilingual" } }));
 const page = await ctx.newPage();
 await page.goto("http://127.0.0.1:8899/blog.html");
 await page.waitForTimeout(300);
