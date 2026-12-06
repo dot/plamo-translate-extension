@@ -291,3 +291,37 @@ async function saveHistory(entry) {
   const rest = history.filter((h) => !(h.source === entry.source && h.target === entry.target));
   await chrome.storage.local.set({ history: [{ ...entry, time: Date.now() }, ...rest].slice(0, HISTORY_MAX) });
 }
+
+// dotfiles が置いたフォルダでは、置き換えるたびに build.json が変わる。展開した拡張は古いコードのまま動き続けるので、変わったら読み込み直す。
+// 起動時の値は、service worker が止まっても残り、読み込み直すと消える storage.session に覚える
+const RELOAD_ALARM = "self-reload";
+
+async function readBuild() {
+  try {
+    const res = await fetch(chrome.runtime.getURL("build.json"), { cache: "no-store" });
+    const { build } = res.ok ? await res.json() : {};
+    return typeof build === "string" ? build : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkBuild() {
+  const onDisk = await readBuild();
+  if (onDisk == null) return;
+  const { startedBuild } = await chrome.storage.session.get("startedBuild");
+  if (startedBuild == null) {
+    await chrome.storage.session.set({ startedBuild: onDisk });
+    return;
+  }
+  // 読み込み直すと offscreen document が閉じ、翻訳とモデルのダウンロードが途中で切れるので、終わるまで待つ
+  if (onDisk !== startedBuild && !browserBusy && !queue.length) chrome.runtime.reload();
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => alarm.name === RELOAD_ALARM && checkBuild());
+// clone したフォルダを直接読み込んだときは build.json が無いので、読みに行かない
+readBuild().then((build) =>
+  build == null
+    ? chrome.alarms.clear(RELOAD_ALARM)
+    : checkBuild().then(() => chrome.alarms.create(RELOAD_ALARM, { periodInMinutes: 1 }))
+);
