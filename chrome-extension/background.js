@@ -292,7 +292,7 @@ async function saveHistory(entry) {
   await chrome.storage.local.set({ history: [{ ...entry, time: Date.now() }, ...rest].slice(0, HISTORY_MAX) });
 }
 
-// dotfiles が置いたフォルダでは、置き換えるたびに build.json が変わる。展開した拡張は古いコードのまま動き続けるので、変わったら読み込み直す。
+// フォルダを新しい版に置き換えて使うときは、置き換えるたびに build.json が変わる。展開した拡張は古いコードのまま動き続けるので、変わったら読み込み直す。
 // 起動時の値は、service worker が止まっても残り、読み込み直すと消える storage.session に覚える
 const RELOAD_ALARM = "self-reload";
 
