@@ -8,6 +8,7 @@
     "test:context": "node tests/eval-context.mjs chrome-extension",
     "test:links": "node tests/links.mjs chrome-extension",
     "test:lists": "node tests/lists.mjs chrome-extension",
+    "test:reload": "node tests/self-reload.mjs chrome-extension",
     "test:sha256": "node --test tests/sha256.test.mjs",
     "package:extension": "scripts/package-extension.sh"
   },

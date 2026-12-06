@@ -26,6 +26,14 @@ Preferred Networks とは関係のない非公式のツールです。[maguro02/
 
 Chrome は clone したフォルダを直接読むので、フォルダを移動・削除しないでください。使い方は [`chrome-extension/README.md`](chrome-extension/README.md) にあります。
 
+### dotfiles から入れる
+
+dotfiles（chezmoi）が、配布用の clone から `chrome-extension/` を取り出し、決まったフォルダ（`~/.local/share/plamo-translate/extension`）に置きます。`main` が進むたびに置き換え、そのフォルダに `build.json`（中身は commit の SHA）を書きます。各 Mac で最初に 1 回だけ、上の手順 2 でそのフォルダを読み込みます。正規の Chrome は起動オプション `--load-extension` を受け付けず、Web Store に無い拡張をポリシーで入れるには MDM への登録が要るため、ここだけは手で行います。
+
+- **更新**: 拡張は起動したときの `build.json` を覚え、1 分ごとに読み直します。値が変わっていれば、自分を読み込み直します。翻訳やモデルのダウンロードの途中では読み込み直さず、終わってからにします
+- 読み込み直すと、訳したページの「元に戻す」は効かなくなります。ページを再読み込みしてください
+- clone したフォルダを直接読み込んだときは `build.json` が無いので、読み込み直しはしません
+
 ## 構成
 
 | パス | 内容 |
@@ -73,6 +81,7 @@ npm run test:e2e        # ブラウザ内 0.8B で選択範囲とページを翻
 npm run test:stream     # 最初の文字が出るまでと訳し終えるまでの時間
 npm run test:links      # 訳文にリンクが残るか（モデルの出力は固定）
 npm run test:lists      # リストや記事の短い文を訳すか（モデルの出力は固定）
+npm run test:reload     # build.json が変わったら自分を読み込み直すか
 npm run test:sha256     # モデルの照合に使う SHA-256 の単体テスト
 ```
 
